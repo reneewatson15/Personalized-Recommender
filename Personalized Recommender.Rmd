@@ -1,0 +1,55 @@
+---
+title: "Personalized Recommender"
+author: "Renee Watson"
+date: "2026-11-26"
+output: html_document
+---
+
+# Personalized Recommender
+
+## Approach
+
+In this assignment, I will use the same movie ratings data collected from five participants for six movies in my previous Global Baseline assignment. The dataset contains ratings on a scale from 1 to 5, along with missing values for movies that participants had not seen. I will implement a personalized recommendation system using user-to-user collaborative filtering. This method identifies participants with similar movie rating preferences using cosine similarity and uses their ratings to predict how a participant might rate a movie they have not seen. The movie with the highest predicted rating will be recommended to each participant. I will evaluate the performance of the recommendation system using leave-one-out cross-validation, Root Mean Squared Error (RMSE), and Mean Absolute Error (MAE). I wll also compare the performance of the collaborative filtering model with the Global Baseline Estimate from my previous assignment. 
+
+One challenge I anticipate is calculating similarities between participants because of the small dataset and missing movie ratings. I will calculate similarity using movies that both participants have rated. 
+
+Data Source: Primary movie rating data collected from five participants from the previous Movie Ratings assignment. 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
