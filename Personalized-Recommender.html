@@ -372,7 +372,7 @@ ratings to predict how a participant might rate a movie they have not
 seen. The movie with the highest predicted rating will be recommended to
 each participant. I will evaluate the performance of the recommendation
 system using leave-one-out cross-validation, Root Mean Squared Error
-(RMSE), and Mean Absolute Error (MAE). I wll also compare the
+(RMSE), and Mean Absolute Error (MAE). I will also compare the
 performance of the collaborative filtering model with the Global
 Baseline Estimate from my previous assignment.</p>
 <p>One challenge I anticipate is calculating similarities between
@@ -381,6 +381,564 @@ will calculate similarity using movies that both participants have
 rated.</p>
 <p>Data Source: Primary movie rating data collected from five
 participants from the previous Movie Ratings assignment.</p>
+</div>
+<div id="codebase" class="section level2">
+<h2>Codebase</h2>
+<pre class="r"><code>library(DBI)</code></pre>
+<pre><code>## Warning: package &#39;DBI&#39; was built under R version 4.4.3</code></pre>
+<pre class="r"><code>library(RPostgres)</code></pre>
+<pre><code>## Warning: package &#39;RPostgres&#39; was built under R version 4.4.3</code></pre>
+<pre class="r"><code>library(dplyr)</code></pre>
+<pre><code>## Warning: package &#39;dplyr&#39; was built under R version 4.4.3</code></pre>
+<pre><code>## 
+## Attaching package: &#39;dplyr&#39;</code></pre>
+<pre><code>## The following objects are masked from &#39;package:stats&#39;:
+## 
+##     filter, lag</code></pre>
+<pre><code>## The following objects are masked from &#39;package:base&#39;:
+## 
+##     intersect, setdiff, setequal, union</code></pre>
+<pre class="r"><code>library(tidyr)</code></pre>
+<pre><code>## Warning: package &#39;tidyr&#39; was built under R version 4.4.3</code></pre>
+<pre class="r"><code>library(tibble)
+library(knitr)</code></pre>
+<pre><code>## Warning: package &#39;knitr&#39; was built under R version 4.4.3</code></pre>
+<pre class="r"><code>con &lt;- dbConnect(
+  RPostgres::Postgres(),
+  dbname = &quot;movie_ratings&quot;,
+  host = &quot;localhost&quot;,
+  port = 5432,
+  user = &quot;postgres&quot;,
+  password = rstudioapi::askForPassword(
+    &quot;Enter PostgreSQL password&quot;
+  )
+)</code></pre>
+<pre class="r"><code>ratings_df &lt;- dbGetQuery(
+  con,
+  &quot;
+  SELECT
+    p.name AS participant,
+    m.title AS movie,
+    r.rating
+  FROM ratings AS r
+  JOIN participants AS p
+    ON r.user_id = p.user_id
+  JOIN movies AS m
+    ON r.movie_id = m.movie_id
+  ORDER BY p.user_id, m.movie_id;
+  &quot;
+)
+dbDisconnect(con)</code></pre>
+</div>
+<div id="analysis" class="section level2">
+<h2>Analysis</h2>
+<p>First, I transformed the movie ratings dataframe into a user-item
+rating matrix. Each row represents a participant, and each column
+represents a movie. Missing values represent movies that participants
+have not rated.</p>
+<pre class="r"><code>rating_matrix &lt;- ratings_df %&gt;%
+  pivot_wider(
+    names_from = movie,
+    values_from = rating
+  ) %&gt;%
+  column_to_rownames(&quot;participant&quot;) %&gt;%
+  as.matrix()
+
+kable(rating_matrix)</code></pre>
+<table>
+<colgroup>
+<col width="10%" />
+<col width="30%" />
+<col width="9%" />
+<col width="14%" />
+<col width="9%" />
+<col width="14%" />
+<col width="11%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th align="left"></th>
+<th align="right">Spider-Man: Brand New Day</th>
+<th align="right">Sinners</th>
+<th align="right">The Odyssey</th>
+<th align="right">Michael</th>
+<th align="right">Toy Story 5</th>
+<th align="right">Obsession</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">Person 1</td>
+<td align="right">5</td>
+<td align="right">4</td>
+<td align="right">NA</td>
+<td align="right">5</td>
+<td align="right">4</td>
+<td align="right">4</td>
+</tr>
+<tr class="even">
+<td align="left">Person 2</td>
+<td align="right">4</td>
+<td align="right">5</td>
+<td align="right">4</td>
+<td align="right">5</td>
+<td align="right">NA</td>
+<td align="right">3</td>
+</tr>
+<tr class="odd">
+<td align="left">Person 3</td>
+<td align="right">5</td>
+<td align="right">NA</td>
+<td align="right">5</td>
+<td align="right">4</td>
+<td align="right">2</td>
+<td align="right">5</td>
+</tr>
+<tr class="even">
+<td align="left">Person 4</td>
+<td align="right">4</td>
+<td align="right">4</td>
+<td align="right">NA</td>
+<td align="right">4</td>
+<td align="right">3</td>
+<td align="right">NA</td>
+</tr>
+<tr class="odd">
+<td align="left">Person 5</td>
+<td align="right">5</td>
+<td align="right">5</td>
+<td align="right">3</td>
+<td align="right">5</td>
+<td align="right">NA</td>
+<td align="right">NA</td>
+</tr>
+</tbody>
+</table>
+<p>Cosine similarity measures the similarity between two participants
+based on the movies that both participants have rated. A value closer to
+1 indicates greater similarity between their rating vectors. I created a
+function to calculate cosine similarity using only movies rated by both
+participants. In my implementation, at least two commonly rated movies
+are required to calculate similarity.</p>
+<pre class="r"><code>cosine_similarity &lt;- function(x, y) {
+
+  common &lt;- !is.na(x) &amp; !is.na(y)
+
+  if (sum(common) &lt; 2) {
+    return(0)
+  }
+
+  x &lt;- x[common]
+  y &lt;- y[common]
+
+  sum(x * y) / 
+    (sqrt(sum(x^2)) * sqrt(sum(y^2)))
+}</code></pre>
+<p>Next, I created a similarity matrix to calculate the cosine
+similarity between each pair of participants. The diagonal values were
+set to zero to prevent participants’ own ratings from being used when
+predicting missing ratings.</p>
+<pre class="r"><code>create_similarity_matrix &lt;- function(mat) {
+
+  n &lt;- nrow(mat)
+
+  similarity &lt;- matrix(
+    0,
+    nrow = n,
+    ncol = n,
+    dimnames = list(
+      rownames(mat),
+      rownames(mat)
+    )
+  )
+
+  for (i in seq_len(n)) {
+    for (j in seq_len(n)) {
+
+      if (i != j) {
+        similarity[i, j] &lt;- cosine_similarity(
+          mat[i, ],
+          mat[j, ]
+        )
+      }
+    }
+  }
+
+  similarity
+}</code></pre>
+<pre class="r"><code>similarity_matrix &lt;- create_similarity_matrix(
+  rating_matrix
+)
+
+kable(round(similarity_matrix, 3))</code></pre>
+<table>
+<thead>
+<tr class="header">
+<th align="left"></th>
+<th align="right">Person 1</th>
+<th align="right">Person 2</th>
+<th align="right">Person 3</th>
+<th align="right">Person 4</th>
+<th align="right">Person 5</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">Person 1</td>
+<td align="right">0.000</td>
+<td align="right">0.982</td>
+<td align="right">0.964</td>
+<td align="right">0.995</td>
+<td align="right">0.995</td>
+</tr>
+<tr class="even">
+<td align="left">Person 2</td>
+<td align="right">0.982</td>
+<td align="right">0.000</td>
+<td align="right">0.968</td>
+<td align="right">0.995</td>
+<td align="right">0.988</td>
+</tr>
+<tr class="odd">
+<td align="left">Person 3</td>
+<td align="right">0.964</td>
+<td align="right">0.968</td>
+<td align="right">0.000</td>
+<td align="right">0.978</td>
+<td align="right">0.962</td>
+</tr>
+<tr class="even">
+<td align="left">Person 4</td>
+<td align="right">0.995</td>
+<td align="right">0.995</td>
+<td align="right">0.978</td>
+<td align="right">0.000</td>
+<td align="right">1.000</td>
+</tr>
+<tr class="odd">
+<td align="left">Person 5</td>
+<td align="right">0.995</td>
+<td align="right">0.988</td>
+<td align="right">0.962</td>
+<td align="right">1.000</td>
+<td align="right">0.000</td>
+</tr>
+</tbody>
+</table>
+<p>The cosine similarity scores between different participants ranged
+from approximately 0.962 to 1.000, indicating relatively similar rating
+vectors. Person 4 and Person 5 had the highest cosine similarity score
+of 1.000, while Person 3 and Person 5 had the lowest similarity score of
+approximately 0.962.</p>
+<p>I created a prediction function that calculates a weighted average of
+movie ratings from similar participants. Participants with higher
+similarity scores contribute more to the predicted rating. If no similar
+participants have rated a particular movie, the movie’s average rating
+is used. If the movie has no available ratings, the overall average is
+used.</p>
+<pre class="r"><code>predict_rating &lt;- function(user, movie, mat, sim) {
+
+  similarities &lt;- sim[user, ]
+  movie_ratings &lt;- mat[, movie]
+
+  valid &lt;- !is.na(movie_ratings) &amp;
+    similarities &gt; 0
+
+  if (sum(valid) == 0) {
+
+    movie_mean &lt;- mean(
+      movie_ratings,
+      na.rm = TRUE
+    )
+
+    if (is.nan(movie_mean)) {
+      return(mean(mat, na.rm = TRUE))
+    }
+
+    return(movie_mean)
+  }
+
+  predicted_rating &lt;- sum(
+    similarities[valid] * movie_ratings[valid]
+  ) / sum(similarities[valid])
+
+  return(predicted_rating)
+}</code></pre>
+<p>I then applied the prediction function to each missing rating in the
+user-item rating matrix.</p>
+<pre class="r"><code>predicted_matrix &lt;- rating_matrix
+
+for (i in seq_len(nrow(rating_matrix))) {
+  for (j in seq_len(ncol(rating_matrix))) {
+
+    if (is.na(rating_matrix[i, j])) {
+
+      predicted_matrix[i, j] &lt;- predict_rating(
+        i,
+        j,
+        rating_matrix,
+        similarity_matrix
+      )
+    }
+  }
+}</code></pre>
+<p>I then identified the missing ratings and their corresponding
+predicted ratings.</p>
+<pre class="r"><code>predictions &lt;- as.data.frame(predicted_matrix) %&gt;%
+  rownames_to_column(&quot;participant&quot;) %&gt;%
+  pivot_longer(
+    cols = -participant,
+    names_to = &quot;movie&quot;,
+    values_to = &quot;predicted_rating&quot;
+  ) %&gt;%
+  left_join(
+    ratings_df,
+    by = c(&quot;participant&quot;, &quot;movie&quot;)
+  ) %&gt;%
+  filter(is.na(rating)) %&gt;%
+  select(
+    participant,
+    movie,
+    predicted_rating
+  )</code></pre>
+<p>I selected the movie with the highest predicted rating for each
+participant as their personalized recommendation.</p>
+<pre class="r"><code>recommendations &lt;- predictions %&gt;%
+  group_by(participant) %&gt;%
+  slice_max(
+    order_by = predicted_rating,
+    n = 1,
+    with_ties = FALSE
+  ) %&gt;%
+  ungroup() %&gt;%
+  select(
+    participant,
+    movie,
+    predicted_rating
+  )
+
+kable(recommendations, digits = 3)</code></pre>
+<table>
+<thead>
+<tr class="header">
+<th align="left">participant</th>
+<th align="left">movie</th>
+<th align="right">predicted_rating</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">Person 1</td>
+<td align="left">The Odyssey</td>
+<td align="right">3.989</td>
+</tr>
+<tr class="even">
+<td align="left">Person 2</td>
+<td align="left">Toy Story 5</td>
+<td align="right">3.005</td>
+</tr>
+<tr class="odd">
+<td align="left">Person 3</td>
+<td align="left">Sinners</td>
+<td align="right">4.498</td>
+</tr>
+<tr class="even">
+<td align="left">Person 4</td>
+<td align="left">Obsession</td>
+<td align="right">3.994</td>
+</tr>
+<tr class="odd">
+<td align="left">Person 5</td>
+<td align="left">Obsession</td>
+<td align="right">3.991</td>
+</tr>
+</tbody>
+</table>
+<p>The user-to-user collaborative filtering model generated one movie
+recommendation for each participant based on their highest predicted
+rating for a movie they had not seen. Person 1 was recommended The
+Odyssey with a predicted rating of 3.99, Person 2 was recommended Toy
+Story 5 with a predicted rating of 3.00, Person 3 was recommended
+Sinners with a predicted rating of 4.50, and Persons 4 and 5 were
+recommended Obsession, both with predicted ratings of approximately
+3.99.</p>
+</div>
+<div id="model-evaluation" class="section level2">
+<h2>Model Evaluation</h2>
+<p>To evaluate the performance of the personalized recommendation
+system, I used leave-one-out cross-validation. This method removes one
+observed rating at a time, calculates participant similarities using the
+remaining ratings, and predicts the removed rating. This process is
+repeated for every observed rating in the dataset.</p>
+<p>First, I identified all the observed ratings in the original rating
+matrix.</p>
+<pre class="r"><code>observed &lt;- which(
+  !is.na(rating_matrix),
+  arr.ind = TRUE
+)</code></pre>
+<p>Then, I created a dataframe to store the actual and predicted ratings
+for each iteration.</p>
+<pre class="r"><code>evaluation &lt;- data.frame(
+  participant = rownames(rating_matrix)[
+    observed[, 1]
+  ],
+  movie = colnames(rating_matrix)[
+    observed[, 2]
+  ],
+  actual_rating = rating_matrix[observed],
+  predicted_rating = NA_real_,
+  baseline_rating = NA_real_
+)</code></pre>
+<p>For each iteration, I removed one observed rating from the training
+matrix and recalculated the similarity matrix. I also calculated the
+Global Baseline Estimate using the remaining ratings to compare the
+performance of both recommendation methods.</p>
+<pre class="r"><code>for (k in seq_len(nrow(observed))) {
+
+  i &lt;- observed[k, 1]
+  j &lt;- observed[k, 2]
+
+  train_matrix &lt;- rating_matrix
+
+  train_matrix[i, j] &lt;- NA
+
+  train_similarity &lt;- create_similarity_matrix(
+    train_matrix
+  )
+
+  # Collaborative filtering prediction
+  evaluation$predicted_rating[k] &lt;- predict_rating(
+    i,
+    j,
+    train_matrix,
+    train_similarity
+  )
+
+  # Global Baseline Estimate
+  global_mean &lt;- mean(
+    train_matrix,
+    na.rm = TRUE
+  )
+
+  user_average &lt;- mean(
+    train_matrix[i, ],
+    na.rm = TRUE
+  )
+
+  movie_average &lt;- mean(
+    train_matrix[, j],
+    na.rm = TRUE
+  )
+
+  user_effect &lt;- user_average - global_mean
+  movie_effect &lt;- movie_average - global_mean
+
+  if (is.nan(user_effect)) {
+    user_effect &lt;- 0
+  }
+
+  if (is.nan(movie_effect)) {
+    movie_effect &lt;- 0
+  }
+
+  evaluation$baseline_rating[k] &lt;- 
+    global_mean + user_effect + movie_effect
+}</code></pre>
+<p>I evaluated the performance of both recommendation methods using Root
+Mean Squared Error (RMSE) and Mean Absolute Error (MAE). RMSE measures
+the difference between actual and predicted ratings while placing
+greater weight on larger prediction errors. MAE measures the average
+absolute difference between actual and predicted ratings. Lower values
+for both metrics indicate better prediction accuracy.</p>
+<pre class="r"><code># Collaborative filtering
+rmse &lt;- sqrt(
+  mean(
+    (evaluation$actual_rating -
+       evaluation$predicted_rating)^2
+  )
+)
+
+mae &lt;- mean(
+  abs(
+    evaluation$actual_rating -
+      evaluation$predicted_rating
+  )
+)
+
+# Global Baseline Estimate
+baseline_rmse &lt;- sqrt(
+  mean(
+    (evaluation$actual_rating -
+       evaluation$baseline_rating)^2
+  )
+)
+
+baseline_mae &lt;- mean(
+  abs(
+    evaluation$actual_rating -
+      evaluation$baseline_rating
+  )
+)</code></pre>
+<p>I then created a table to compare the performance of the two
+recommendation methods.</p>
+<pre class="r"><code>model_comparison &lt;- data.frame(
+  Model = c(
+    &quot;Global Baseline Estimate&quot;,
+    &quot;User-to-User Collaborative Filtering&quot;
+  ),
+  RMSE = c(
+    baseline_rmse,
+    rmse
+  ),
+  MAE = c(
+    baseline_mae,
+    mae
+  )
+)
+
+kable(model_comparison, digits = 3)</code></pre>
+<table>
+<thead>
+<tr class="header">
+<th align="left">Model</th>
+<th align="right">RMSE</th>
+<th align="right">MAE</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left">Global Baseline Estimate</td>
+<td align="right">1.015</td>
+<td align="right">0.796</td>
+</tr>
+<tr class="even">
+<td align="left">User-to-User Collaborative Filtering</td>
+<td align="right">0.911</td>
+<td align="right">0.771</td>
+</tr>
+</tbody>
+</table>
+<p>The user-to-user collaborative filtering model achieved an RMSE of
+0.911 and an MAE of 0.771, compared to an RMSE of 1.015 and an MAE of
+0.796 for the Global Baseline Estimate. Since lower values for both
+metrics indicate better prediction accuracy, the collaborative filtering
+model performed better than the Global Baseline Estimate for this
+dataset.</p>
+</div>
+<div id="conclusion" class="section level2">
+<h2>Conclusion</h2>
+<p>In this assignment, I implemented a personalized movie recommendation
+system using user-to-user collaborative filtering. Cosine similarity was
+used to identify participants with similar movie rating preferences, and
+a weighted average of their ratings was used to predict ratings for
+movies that participants had not seen. The movie with the highest
+predicted rating was selected as the recommendation for each
+participant. The model was evaluated using leave-one-out
+cross-validation, RMSE, and MAE. The collaborative filtering model
+achieved an RMSE of 0.911 and an MAE of 0.771, both of which were lower
+than those of the Global Baseline Estimate. The results suggest that
+incorporating similarities between participants improved rating
+prediction accuracy for this dataset.</p>
 </div>
 </div>
 
